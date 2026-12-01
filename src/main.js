@@ -1,5 +1,5 @@
 import './styles.css';
-import { calculateBudgetSummary, DEFAULT_TIME_ZONE, getPeriodKey } from './domain/budget.js';
+import { calculateBudgetSummary, DEFAULT_TIME_ZONE, formatPeriodRange, getPeriodKey } from './domain/budget.js';
 import { formatMoney, parseMoneyToMinorUnits } from './domain/money.js';
 import { pb } from './data/pocketbase.js';
 import {
@@ -143,7 +143,9 @@ function renderBudgetCards(periodKey) {
         const summary = calculateBudgetSummary(
             { ...category, monthlyBudgetMinor: budgetMinor },
             monthlySpentMinor,
-            state.snapshot.expenses
+            state.snapshot.expenses,
+            periodKey,
+            state.timeZone
         );
         const theme = categoryTheme(category);
         const article = document.createElement('article');
@@ -231,7 +233,7 @@ function renderCategoryTabs() {
     }
 }
 
-function renderLedger() {
+function renderLedger(periodKey = getPeriodKey(new Date(), state.timeZone)) {
     const categoriesById = new Map(state.snapshot.categories.map(category => [category.id, category]));
     const allExpenses = [...state.snapshot.expenses].sort((left, right) => right.timestamp - left.timestamp);
     const expenses = state.activeFilter === 'all'
@@ -257,8 +259,16 @@ function renderLedger() {
         itemName.textContent = expense.name || category?.name || 'Shopping item';
         const metadata = document.createElement('p');
         metadata.className = 'mt-0.5 truncate text-[10px] text-slate-500';
+        const entryPeriodKey = getPeriodKey(new Date(expense.timestamp), state.timeZone);
         metadata.textContent = `${category?.name || 'Archived budget'} · ${new Date(expense.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
         details.append(itemName, metadata);
+
+        if (entryPeriodKey !== periodKey) {
+            const periodNotice = document.createElement('p');
+            periodNotice.className = 'mt-0.5 truncate text-[9px] font-medium text-amber-400';
+            periodNotice.textContent = `Other period: ${formatPeriodRange(entryPeriodKey)}`;
+            details.append(periodNotice);
+        }
 
         if (expense.pending) {
             const pending = document.createElement('span');
@@ -315,22 +325,17 @@ function render() {
     const categories = activeCategories();
     const total = cartTotalMinor();
     const periodKey = getPeriodKey(new Date(), state.timeZone);
-    const periodDate = new Intl.DateTimeFormat('en-GB', {
-        timeZone: state.timeZone,
-        month: 'long',
-        year: 'numeric'
-    }).format(new Date());
 
     dom.accountLabel.textContent = state.user?.name || state.user?.email || 'Shared household';
     dom.cartTotalDisplay.textContent = formatMoney(total);
     dom.cartCountDisplay.textContent = `${state.snapshot.expenses.length} ${state.snapshot.expenses.length === 1 ? 'item' : 'items'}`;
-    dom.budgetPeriodLabel.textContent = `${periodDate} · ${periodKey}`;
+    dom.budgetPeriodLabel.textContent = `${formatPeriodRange(periodKey)} · ${periodKey}`;
     dom.checkoutButton.disabled = state.snapshot.expenses.length === 0 || !navigator.onLine;
     dom.clearCartButton.disabled = state.snapshot.expenses.length === 0;
 
     renderBudgetCards(periodKey);
     renderCategoryTabs();
-    renderLedger();
+    renderLedger(periodKey);
     renderEntryButtons();
 }
 

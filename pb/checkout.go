@@ -137,7 +137,7 @@ func handleCheckout(event *core.RequestEvent) error {
 		if err != nil {
 			return event.BadRequestError("The account timezone is invalid.", err)
 		}
-		periodKey := time.Now().In(location).Format("2006-01")
+		periodKey := budgetPeriodKey(time.Now(), location)
 
 		categories, err := txApp.FindRecordsByFilter(
 			"categories",
@@ -155,36 +155,51 @@ func handleCheckout(event *core.RequestEvent) error {
 			categoryIDs[category.Id] = struct{}{}
 		}
 
-		totalsByCategory := make(map[string]int64)
-		for _, item := range currentCart {
-			if _, ok := categoryIDs[item.Category]; !ok {
+		periodEntries := make([]expensePeriodEntry, 0, len(expenses))
+		for _, expense := range expenses {
+			categoryID := expense.GetString("category")
+			if _, ok := categoryIDs[categoryID]; !ok {
 				return apis.NewApiError(http.StatusConflict, "An item no longer belongs to an account category.", nil)
 			}
-			if item.AmountMinor > maximumSafeMinor-totalsByCategory[item.Category] {
-				return event.InternalServerError("A category total exceeds the supported amount range.", nil)
+			createdAt := expense.GetDateTime("client_created_at").Time()
+			if createdAt.IsZero() {
+				return event.InternalServerError("A stored cart item has an invalid entry timestamp.", nil)
 			}
-			totalsByCategory[item.Category] += item.AmountMinor
+			periodEntries = append(periodEntries, expensePeriodEntry{
+				categoryID:  categoryID,
+				amountMinor: int64(expense.GetFloat("amount_minor")),
+				createdAt:   createdAt,
+			})
+		}
+		totalsByCategoryPeriod, err := aggregateCategoryPeriodTotals(periodEntries, location)
+		if err != nil {
+			return event.InternalServerError("A category total exceeds the supported amount range.", err)
 		}
 
 		totalsCollection, err := txApp.FindCollectionByNameOrId("category_monthly_totals")
 		if err != nil {
 			return err
 		}
-		categoryIDsToUpdate := make([]string, 0, len(totalsByCategory))
-		for categoryID := range totalsByCategory {
-			categoryIDsToUpdate = append(categoryIDsToUpdate, categoryID)
+		categoryPeriodsToUpdate := make([]categoryPeriod, 0, len(totalsByCategoryPeriod))
+		for categoryPeriod := range totalsByCategoryPeriod {
+			categoryPeriodsToUpdate = append(categoryPeriodsToUpdate, categoryPeriod)
 		}
-		sort.Strings(categoryIDsToUpdate)
+		sort.Slice(categoryPeriodsToUpdate, func(left, right int) bool {
+			if categoryPeriodsToUpdate[left].categoryID != categoryPeriodsToUpdate[right].categoryID {
+				return categoryPeriodsToUpdate[left].categoryID < categoryPeriodsToUpdate[right].categoryID
+			}
+			return categoryPeriodsToUpdate[left].periodKey < categoryPeriodsToUpdate[right].periodKey
+		})
 
-		for _, categoryID := range categoryIDsToUpdate {
-			spentMinor := totalsByCategory[categoryID]
+		for _, categoryPeriod := range categoryPeriodsToUpdate {
+			spentMinor := totalsByCategoryPeriod[categoryPeriod]
 			existing, err := txApp.FindRecordsByFilter(
 				"category_monthly_totals",
 				"user = {:user} && category = {:category} && period_key = {:period}",
 				"",
 				1,
 				0,
-				dbx.Params{"user": event.Auth.Id, "category": categoryID, "period": periodKey},
+				dbx.Params{"user": event.Auth.Id, "category": categoryPeriod.categoryID, "period": categoryPeriod.periodKey},
 			)
 			if err != nil {
 				return err
@@ -203,8 +218,8 @@ func handleCheckout(event *core.RequestEvent) error {
 			}
 
 			totalRecord.Set("user", event.Auth.Id)
-			totalRecord.Set("category", categoryID)
-			totalRecord.Set("period_key", periodKey)
+			totalRecord.Set("category", categoryPeriod.categoryID)
+			totalRecord.Set("period_key", categoryPeriod.periodKey)
 			totalRecord.Set("time_zone", timeZone)
 			totalRecord.Set("spent_minor", previousSpent+spentMinor)
 			if err := txApp.Save(totalRecord); err != nil {

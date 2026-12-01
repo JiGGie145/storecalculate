@@ -13,6 +13,8 @@ import (
 var zero = float64(0)
 var one = float64(1)
 
+const budgetPeriodKeyPattern = `^\d{4}-\d{2}(-25)?$`
+
 var managedCollectionNames = []string{
 	"categories",
 	"expenses",
@@ -74,7 +76,7 @@ func upSchema(app core.App) error {
 		users.Fields.Add(&core.TextField{
 			Name: "timezone",
 			Max:  64,
-			Help: "IANA timezone used to calculate monthly budget periods.",
+			Help: "IANA timezone used to calculate budget periods.",
 		})
 		if err := app.Save(users); err != nil {
 			return err
@@ -133,7 +135,7 @@ func upSchema(app core.App) error {
 	monthlyTotals.Fields.Add(
 		&core.RelationField{Name: "user", Required: true, MaxSelect: 1, CollectionId: users.Id, CascadeDelete: false},
 		&core.RelationField{Name: "category", Required: true, MaxSelect: 1, CollectionId: categories.Id, CascadeDelete: false},
-		&core.TextField{Name: "period_key", Required: true, Max: 7, Pattern: `^\d{4}-\d{2}$`},
+		&core.TextField{Name: "period_key", Required: true, Max: 10, Pattern: budgetPeriodKeyPattern},
 		&core.TextField{Name: "time_zone", Required: true, Max: 64},
 		&core.NumberField{Name: "spent_minor", Min: &zero, OnlyInt: true},
 	)
@@ -152,7 +154,7 @@ func upSchema(app core.App) error {
 		&core.TextField{Name: "request_fingerprint", Required: true, Max: 64},
 		&core.NumberField{Name: "total_minor", Min: &zero, OnlyInt: true},
 		&core.NumberField{Name: "items_count", Min: &zero, OnlyInt: true},
-		&core.TextField{Name: "period_key", Required: true, Max: 7},
+		&core.TextField{Name: "period_key", Required: true, Max: 10, Pattern: budgetPeriodKeyPattern},
 		&core.TextField{Name: "time_zone", Required: true, Max: 64},
 	)
 	checkouts.Indexes = []string{
